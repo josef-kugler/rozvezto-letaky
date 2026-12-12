@@ -672,6 +672,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 		print-color-adjust: exact;
 		}
 	}
+.mapy-logo{display:block;line-height:0;margin:0 4px 4px 0}.mapy-logo img{display:block;height:22px;width:auto}
 </style>
 <style>/* Rozvez.to Flyer Tracker
    Značka Rozvez.to: písmo Poppins, červená #F93A25, černá, bílá. */
@@ -3054,6 +3055,16 @@ var BASEMAPS = {
   light: { url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", o: { subdomains: "abcd", maxNativeZoom: 20, attribution: OSM_ATTR + ' \xA9 <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>' } },
   dark: { url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", o: { subdomains: "abcd", maxNativeZoom: 20, attribution: OSM_ATTR + ' \xA9 <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>' } }
 };
+// Mapy.com (Seznam) – potřebují veřejný API klíč z developer.mapy.com (není tajný, omezuje se na doménu webu)
+var MAPY_KEY = "CGKqF54weRcqq6sRaZpNIsEMN9vfLSV275lE7GC6ZqE";
+var mapyKey = () => { try { return (localStorage.getItem("rzt-mapy-key") || "").trim() || MAPY_KEY; } catch (e) { return MAPY_KEY; } };
+var MAPY_ATTR = '<a href="https://api.mapy.com/copyright" target="_blank" rel="noopener">\xA9 Seznam.cz a.s. a dal\u0161\xED</a>';
+BASEMAPS.mapy = { mapy: "basic", o: { maxNativeZoom: 19, attribution: MAPY_ATTR } };
+BASEMAPS.mapyOutdoor = { mapy: "outdoor", o: { maxNativeZoom: 19, attribution: MAPY_ATTR } };
+BASEMAPS.mapyAerial = { mapy: "aerial", o: { maxNativeZoom: 19, attribution: MAPY_ATTR } };
+var BASEMAP_T = { osm: "Standardn\xED", light: "Sv\u011Btl\xFD", auto: "Auto", mapy: "Mapy.com", mapyOutdoor: "Mapy.com turistick\xE1", mapyAerial: "Mapy.com leteck\xE1" };
+var mapyLogo = L.control({ position: "bottomright" });
+mapyLogo.onAdd = () => { const a = L.DomUtil.create("a", "mapy-logo"); a.href = "https://mapy.com/"; a.target = "_blank"; a.rel = "noopener"; a.innerHTML = '<img src="https://api.mapy.com/img/api/logo.svg" alt="Mapy.com" width="80" height="22">'; L.DomEvent.disableClickPropagation(a); return a; };
 var baseLayer = null;
 map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
 L.control.scale({ imperial: false, position: "bottomright" }).addTo(map);
@@ -3308,11 +3319,30 @@ var mqDark = matchMedia("(prefers-color-scheme: dark)");
 var isDarkTheme = () => prefs.theme === "dark" || prefs.theme === "system" && mqDark.matches;
 function applyBasemap() {
   if (window.RZT_DEMO_FETCH) return;
-  const k = prefs.basemap === "auto" ? isDarkTheme() ? "dark" : "osm" : BASEMAPS[prefs.basemap] ? prefs.basemap : "osm";
-  if (baseLayer && baseLayer.rztKey === k) return;
+  let k = prefs.basemap === "auto" ? isDarkTheme() ? "dark" : "osm" : BASEMAPS[prefs.basemap] ? prefs.basemap : "osm";
+  const key = mapyKey();
+  if (BASEMAPS[k].mapy && !key) k = "osm";
+  const sig = k + (BASEMAPS[k].mapy ? "|" + key : "");
+  if (baseLayer && baseLayer.rztKey === sig) return;
   if (baseLayer) map.removeLayer(baseLayer);
-  baseLayer = L.tileLayer(BASEMAPS[k].url, { maxZoom: 20, ...BASEMAPS[k].o });
-  baseLayer.rztKey = k;
+  const m = BASEMAPS[k].mapy;
+  const url = m ? `https://api.mapy.com/v1/maptiles/${m}/${L.Browser.retina ? "256@2x" : "256"}/{z}/{x}/{y}?apikey=${encodeURIComponent(key)}` : BASEMAPS[k].url;
+  baseLayer = L.tileLayer(url, { maxZoom: 20, ...BASEMAPS[k].o });
+  baseLayer.rztKey = sig;
+  if (m) {
+    // neplatný klíč / vyčerpaný limit → zpět na standardní mapu, ať mapa nikdy nezůstane prázdná
+    let ok = 0, bad = 0;
+    const layer = baseLayer;
+    layer.on("tileload", () => ok++);
+    layer.on("tileerror", () => {
+      if (++bad >= 6 && ok === 0 && baseLayer === layer) {
+        prefs.basemap = "osm"; savePrefs(); applyBasemap();
+        toast("Mapy.com se nepoda\u0159ilo na\u010D\xEDst (zkontroluj API kl\xED\u010D) \u2013 p\u0159epnuto na standardn\xED mapu.");
+        if (state.tab === "settings") renderPanel();
+      }
+    });
+    mapyLogo.addTo(map);
+  } else mapyLogo.remove();
   baseLayer.addTo(map);
   baseLayer.bringToBack();
 }
@@ -4483,7 +4513,7 @@ function sbConfig() {
   }
   return null;
 }
-var APP_VERSION = "2.0 \xB7 30. 10. 2026";
+var APP_VERSION = "2.1 \xB7 12. 12. 2026";
 var tileI = (ico, c) => `<span class="tile" style="--c:${c}">${svg(ico)}</span>`;
 var tgl = (k, label) => `<button type="button" class="toggle ${prefs[k] ? "on" : ""}" data-act="pref" data-k="${k}" role="switch" aria-checked="${!!prefs[k]}" aria-label="${label}"><i></i></button>`;
 var srow = (ico, c, title, sub, right = "") => `<div class="sr">${tileI(ico, c)}<span class="sr-t"><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</span>${right}</div>`;
@@ -4545,7 +4575,7 @@ var gpsGroup = () => sgroup(
 var mapGroup = () => sgroup(
   "map",
   "Mapa a adresy",
-  trow("pointer", "#F93A25", "quick", "Klepnut\xEDm = rozneseno", "Zelen\xE1 budova otev\u0159e detail") + srow("file", "#FF9500", "Let\xE1k\u016F za budovu", "", `<div class="mini-step"><button type="button" data-act="q-" aria-label="M\xE9n\u011B">\u2212</button><b>${prefs.flyers}</b><button type="button" data-act="q+" aria-label="V\xEDce">+</button></div>`) + trow("home", "#30B651", "icons", "Ikony stavu", "Na budov\xE1ch p\u0159i p\u0159ibl\xED\u017Een\xED") + trow("home", "#8E8E93", "hideAux", "Skr\xFDt gar\xE1\u017Ee a p\u0159\xEDstavky", "Na map\u011B jen obytn\xE9 domy \u2013 rychlej\u0161\xED roznos") + trow("road", "#5856D6", "areas", "Ulice a oblasti", "Zobrazit na map\u011B") + segrow("layers", "#30B0C7", "basemap", "Podklad mapy", [["osm", "Standardn\xED"], ["light", "Sv\u011Btl\xFD"], ["auto", "Auto"]], "Auto = tmav\xE1 mapa v tmav\xE9m vzhledu") + srow("dashboard", "#8E8E93", "Barvy stav\u016F", "", `<span class="sdots">${ORDER.map((k) => `<i data-status="${k}" title="${STATUS[k].label}"></i>`).join("")}</span>`) + linkrow("refresh", "#007AFF", "cache-clear", "St\xE1hnout mapov\xE1 data znovu", `${num(B.size)} budov`),
+  trow("pointer", "#F93A25", "quick", "Klepnut\xEDm = rozneseno", "Zelen\xE1 budova otev\u0159e detail") + srow("file", "#FF9500", "Let\xE1k\u016F za budovu", "", `<div class="mini-step"><button type="button" data-act="q-" aria-label="M\xE9n\u011B">\u2212</button><b>${prefs.flyers}</b><button type="button" data-act="q+" aria-label="V\xEDce">+</button></div>`) + trow("home", "#30B651", "icons", "Ikony stavu", "Na budov\xE1ch p\u0159i p\u0159ibl\xED\u017Een\xED") + trow("home", "#8E8E93", "hideAux", "Skr\xFDt gar\xE1\u017Ee a p\u0159\xEDstavky", "Na map\u011B jen obytn\xE9 domy \u2013 rychlej\u0161\xED roznos") + trow("road", "#5856D6", "areas", "Ulice a oblasti", "Zobrazit na map\u011B") + linkrow("layers", "#30B0C7", "basemap-pick", "Podklad mapy", BASEMAP_T[prefs.basemap] || BASEMAP_T.osm) + srow("dashboard", "#8E8E93", "Barvy stav\u016F", "", `<span class="sdots">${ORDER.map((k) => `<i data-status="${k}" title="${STATUS[k].label}"></i>`).join("")}</span>`) + linkrow("refresh", "#007AFF", "cache-clear", "St\xE1hnout mapov\xE1 data znovu", `${num(B.size)} budov`),
   "Obrysy budov se dr\u017E\xED v za\u0159\xEDzen\xED " + CFG.cacheDays + " dn\xED."
 );
 var lookGroup = () => sgroup(
@@ -4623,6 +4653,42 @@ function scopePicker() {
     const o = opts.find((x) => x.campaignId === b.dataset.id);
     closeModal();
     if (o && o.campaignId !== cur) switchScope(o, "user").then(() => toast(`Te\u010F pracuje\u0161 v: ${scopeLabel(o)}.`));
+  };
+}
+function basemapPicker(showKey) {
+  const key = mapyKey(), cur = prefs.basemap;
+  const row = (v, sub) => `<button type="button" class="sr link" data-m="pick" data-v="${v}">${tileI(BASEMAPS[v] && BASEMAPS[v].mapy ? "map" : "layers", cur === v ? "#30B0C7" : "#8E8E93")}<span class="sr-t"><b>${BASEMAP_T[v]}</b>${sub ? `<small>${sub}</small>` : ""}</span>${cur === v ? '<span class="sr-v">\u2713</span>' : ""}</button>`;
+  const need = key ? "" : "Pot\u0159ebuje API kl\xED\u010D";
+  modal(`<h2>Podklad mapy</h2>
+    <div class="sg">${row("osm", "OpenStreetMap")}${row("light", "Klidn\xFD, sv\u011Btl\xFD")}${row("auto", "V tmav\xE9m vzhledu tmav\xE1 mapa")}</div>
+    <h3>Mapy.com</h3>
+    <div class="sg">${row("mapy", need || "\u010Cesk\xE9 mapy s \u010D\xEDsly dom\u016F")}${row("mapyOutdoor", need)}${row("mapyAerial", need || "Satelitn\xED sn\xEDmky")}</div>
+    <div id="mapy-key" ${showKey || !key ? "" : "hidden"}>
+      <label class="field"><span>API kl\xED\u010D Mapy.com</span><input id="mk-in" autocapitalize="off" autocomplete="off" spellcheck="false" value="${esc2(key)}" placeholder="vlo\u017E kl\xED\u010D z developer.mapy.com"></label>
+      <p class="hint">Zdarma na <a href="https://developer.mapy.com/" target="_blank" rel="noopener">developer.mapy.com</a> \u2192 Moje projekty \u2192 API kl\xED\u010D. Ulo\u017E\xED se v tomto za\u0159\xEDzen\xED.</p>
+      <div class="btns"><button class="btn sm" data-m="key">Ulo\u017Eit kl\xED\u010D</button></div>
+    </div>
+    ${key && !showKey ? '<button type="button" class="mini-link" data-m="showkey">Zm\u011Bnit API kl\xED\u010D</button>' : ""}
+    <p class="lg-err" id="mk-err" role="alert" hidden></p>
+    <div class="btns"><button class="btn" data-m="x">Zav\u0159\xEDt</button></div>`, {});
+  $("#modal").onclick = (e) => {
+    const b = e.target.closest("[data-m]");
+    if (!b) return;
+    const m = b.dataset.m;
+    if (m === "x") { closeModal(); return; }
+    if (m === "showkey") { basemapPicker(true); return; }
+    if (m === "key") {
+      const v = $("#mk-in").value.trim();
+      if (v && !/^[A-Za-z0-9_\-]{10,}$/.test(v)) { const el = $("#mk-err"); el.textContent = "Tohle nevypad\xE1 jako API kl\xED\u010D."; el.hidden = false; return; }
+      try { if (v) localStorage.setItem("rzt-mapy-key", v); else localStorage.removeItem("rzt-mapy-key"); } catch (x) {}
+      if (!v && BASEMAPS[prefs.basemap].mapy && !MAPY_KEY) { prefs.basemap = "osm"; savePrefs(); }
+      applyBasemap(); basemapPicker(); toast(v ? "Kl\xED\u010D ulo\u017Een." : "Kl\xED\u010D odebr\xE1n.");
+      return;
+    }
+    const v = b.dataset.v;
+    if (BASEMAPS[v] && BASEMAPS[v].mapy && !mapyKey()) { basemapPicker(true); const el = $("#mk-err"); el.textContent = "Nejd\u0159\xEDv vlo\u017E API kl\xED\u010D Mapy.com."; el.hidden = false; return; }
+    prefs.basemap = v; savePrefs(); applyPref("basemap"); closeModal();
+    if (state.tab === "settings") renderPanel();
   };
 }
 var ORG = { api: null, d: null, stack: [] };
@@ -4841,6 +4907,8 @@ async function orgClick(e, screen, arg) {
     if (!(Math.abs(v.lat) <= 90 && Math.abs(v.lon) <= 180) || Math.abs(v.lat) < 1e-6 && Math.abs(v.lon) < 1e-6) return err("Neplatn\xFD st\u0159ed m\u011Bsta.");
     if (!(v.zoom >= 10 && v.zoom <= 19)) return err("P\u0159ibl\xED\u017Een\xED 10\u201319.");
     if (!(v.radius_km > 0 && v.radius_km <= 100)) return err("Okruh 0\u2013100 km.");
+    const twin = d.cities.find((c) => c.id !== a && c.active && haversine(c.lat, c.lon, v.lat, v.lon) < 2e3);
+    if (twin) return err(`St\u0159ed je skoro stejn\xFD jako u m\u011Bsta ${twin.name}. Posu\u0148 mapu nad ${v.name || "nov\xE9 m\u011Bsto"} a klepni na \u201EPou\u017E\xEDt st\u0159ed mapy\u201C.`);
     job = () => api.saveCity(v);
     next = "cities";
   } else if (o === "save-team") {
@@ -4998,6 +5066,27 @@ async function applyContext(why) {
   if (lost) toast(`P\u0159\xEDstup k p\u0159edchoz\xEDmu m\u011Bstu byl zm\u011Bn\u011Bn \u2013 te\u010F pracuje\u0161 v: ${scopeLabel(next)}.`);
   if (!next.canWrite) toast(`Roznos v ${next.cityName} je ukon\u010Den\xFD \u2013 jen pro \u010Dten\xED.`);
 }
+// po přepnutí města přeletět na něj; když střed města nesedí s evidencí (např. špatně zadaný střed), ukáže se evidence
+function flyToCity(again) {
+  let bounds = null;
+  const pts = [...B].filter(([id, b]) => rec(id) && Number.isFinite(b.lat) && Number.isFinite(b.lon)).map(([, b]) => b); // jen budovy s evidencí
+  if (pts.length && !pts.some((b) => haversine(b.lat, b.lon, CFG.center[0], CFG.center[1]) <= CFG.radiusKm * 1e3)) bounds = L.latLngBounds(pts.map((b) => [b.lat, b.lon]));
+  if (again && !bounds) return;
+  try { if (GEO.follow) { GEO.follow = false; locUi(); } } catch (e) {}
+  const anim = prefs.anim && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (bounds) map.flyToBounds(bounds, { maxZoom: 17, padding: [40, 40], animate: anim, duration: 1.2 });
+  else map.flyTo(CFG.center, CFG.homeZoom, { animate: anim, duration: 1.2 });
+  // evidence nového města se ze serveru stáhne až chvilku po přepnutí → pak případně přeletět k ní
+  if (!again && !pts.length && store.remote) {
+    const g = store.gen, t0 = Date.now();
+    const wait = () => {
+      if (store.gen !== g) return;
+      if (store.lastSync && !store.busy) { flyToCity(true); return; }
+      if (Date.now() - t0 < 1e4) setTimeout(wait, 250);
+    };
+    setTimeout(wait, 250);
+  }
+}
 var switching = null;
 async function switchScope(sc, why, keepLocal) {
   const prev = switching;
@@ -5027,6 +5116,7 @@ async function switchScope(sc, why, keepLocal) {
       await team.setCity(sc.cityId);
       fillMuni();
       renderSync();
+      if (why === "user") flyToCity();
       return;
     }
     if (!sc && !store.scope && keepLocal) return;
@@ -5056,9 +5146,10 @@ async function switchScope(sc, why, keepLocal) {
       state.places = [];
       state.filter.muni = "";
       const far = haversine(map.getCenter().lat, map.getCenter().lng, CFG.center[0], CFG.center[1]) > CFG.radiusKm * 1e3;
-      if (why !== "start" || far) map.setView(CFG.center, CFG.homeZoom, { animate: false });
+      if (why !== "start" && why !== "user" || far && why !== "user") map.setView(CFG.center, CFG.homeZoom, { animate: false });
       loadPlaces();
     }
+    if (why === "user") flyToCity();
     fillMuni();
     loadView();
     renderLegend();
@@ -5909,6 +6000,9 @@ $("#panel-body").addEventListener("click", (e) => {
         toast(`Zahozeno ${n} zm\u011Bn.`);
         renderPanel();
       }));
+      break;
+    case "basemap-pick":
+      basemapPicker();
       break;
     case "scope-pick":
       scopePicker();
