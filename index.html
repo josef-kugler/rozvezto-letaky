@@ -3063,6 +3063,7 @@ BASEMAPS.mapy = { mapy: "basic", o: { maxNativeZoom: 19, attribution: MAPY_ATTR 
 BASEMAPS.mapyOutdoor = { mapy: "outdoor", o: { maxNativeZoom: 19, attribution: MAPY_ATTR } };
 BASEMAPS.mapyAerial = { mapy: "aerial", o: { maxNativeZoom: 19, attribution: MAPY_ATTR } };
 var BASEMAP_T = { osm: "Standardn\xED", light: "Sv\u011Btl\xFD", auto: "Auto", mapy: "Mapy.com", mapyOutdoor: "Mapy.com turistick\xE1", mapyAerial: "Mapy.com leteck\xE1" };
+var mapyFailed = false;
 var mapyLogo = L.control({ position: "bottomright" });
 mapyLogo.onAdd = () => { const a = L.DomUtil.create("a", "mapy-logo"); a.href = "https://mapy.com/"; a.target = "_blank"; a.rel = "noopener"; a.innerHTML = '<img src="https://api.mapy.com/img/api/logo.svg" alt="Mapy.com" width="80" height="22">'; L.DomEvent.disableClickPropagation(a); return a; };
 var baseLayer = null;
@@ -3301,7 +3302,7 @@ function fromStoreRow(g) {
   return { id: g.id, osm_type: g.osm_type, osm_id: g.osm_id, source: g.source, geometry: g.geometry, lat: g.lat, lon: g.lon, tags: g.osm_tags || {} };
 }
 var QPREF = "rzt-quick";
-var PREF_DEFAULTS = { quick: true, flyers: 1, gpsMode: "precise", autoFollow: true, accCircle: true, heading: true, anim: true, theme: "system", density: "normal", icons: true, areas: true, basemap: "osm", haptics: true, lastView: true, shareLoc: true, focusMates: true, autoLocate: true, hideAux: true };
+var PREF_DEFAULTS = { quick: true, flyers: 1, gpsMode: "precise", autoFollow: true, accCircle: true, heading: true, anim: true, theme: "system", density: "normal", icons: true, areas: true, basemap: "mapy", haptics: true, lastView: true, shareLoc: true, focusMates: true, autoLocate: true, hideAux: true };
 var prefs = (() => {
   try {
     return { ...PREF_DEFAULTS, ...JSON.parse(localStorage.getItem(QPREF) || "{}") };
@@ -3309,6 +3310,8 @@ var prefs = (() => {
     return { ...PREF_DEFAULTS };
   }
 })();
+// jednorázově (verze 2.1): výchozí podklad Mapy.com i pro ty, kdo měli uložený standardní; vlastní volbu (Světlý, Auto…) nepřepisuje
+if (!prefs.mapyDefault) { if (prefs.basemap === "osm") prefs.basemap = "mapy"; prefs.mapyDefault = true; try { localStorage.setItem(QPREF, JSON.stringify(prefs)); } catch (e) {} }
 function savePrefs() {
   try {
     localStorage.setItem(QPREF, JSON.stringify(prefs));
@@ -3321,7 +3324,7 @@ function applyBasemap() {
   if (window.RZT_DEMO_FETCH) return;
   let k = prefs.basemap === "auto" ? isDarkTheme() ? "dark" : "osm" : BASEMAPS[prefs.basemap] ? prefs.basemap : "osm";
   const key = mapyKey();
-  if (BASEMAPS[k].mapy && !key) k = "osm";
+  if (BASEMAPS[k].mapy && (!key || mapyFailed)) k = "osm";
   const sig = k + (BASEMAPS[k].mapy ? "|" + key : "");
   if (baseLayer && baseLayer.rztKey === sig) return;
   if (baseLayer) map.removeLayer(baseLayer);
@@ -3331,13 +3334,13 @@ function applyBasemap() {
   baseLayer.rztKey = sig;
   if (m) {
     // neplatný klíč / vyčerpaný limit → zpět na standardní mapu, ať mapa nikdy nezůstane prázdná
-    let ok = 0, bad = 0;
+    let bad = 0; // chyby za sebou od poslední úspěšně načtené dlaždice
     const layer = baseLayer;
-    layer.on("tileload", () => ok++);
+    layer.on("tileload", () => { bad = 0; });
     layer.on("tileerror", () => {
-      if (++bad >= 6 && ok === 0 && baseLayer === layer) {
-        prefs.basemap = "osm"; savePrefs(); applyBasemap();
-        toast("Mapy.com se nepoda\u0159ilo na\u010D\xEDst (zkontroluj API kl\xED\u010D) \u2013 p\u0159epnuto na standardn\xED mapu.");
+      if (++bad >= 6 && baseLayer === layer) {
+        mapyFailed = true; applyBasemap(); // jen do příštího otevření – volba Mapy.com zůstává
+        toast("Mapy.com se te\u010F nepoda\u0159ilo na\u010D\xEDst \u2013 do p\u0159\xED\u0161t\xEDho otev\u0159en\xED aplikace je standardn\xED mapa.");
         if (state.tab === "settings") renderPanel();
       }
     });
@@ -4682,12 +4685,12 @@ function basemapPicker(showKey) {
       if (v && !/^[A-Za-z0-9_\-]{10,}$/.test(v)) { const el = $("#mk-err"); el.textContent = "Tohle nevypad\xE1 jako API kl\xED\u010D."; el.hidden = false; return; }
       try { if (v) localStorage.setItem("rzt-mapy-key", v); else localStorage.removeItem("rzt-mapy-key"); } catch (x) {}
       if (!v && BASEMAPS[prefs.basemap].mapy && !MAPY_KEY) { prefs.basemap = "osm"; savePrefs(); }
-      applyBasemap(); basemapPicker(); toast(v ? "Kl\xED\u010D ulo\u017Een." : "Kl\xED\u010D odebr\xE1n.");
+      mapyFailed = false; applyBasemap(); basemapPicker(); toast(v ? "Kl\xED\u010D ulo\u017Een." : "Kl\xED\u010D odebr\xE1n.");
       return;
     }
     const v = b.dataset.v;
     if (BASEMAPS[v] && BASEMAPS[v].mapy && !mapyKey()) { basemapPicker(true); const el = $("#mk-err"); el.textContent = "Nejd\u0159\xEDv vlo\u017E API kl\xED\u010D Mapy.com."; el.hidden = false; return; }
-    prefs.basemap = v; savePrefs(); applyPref("basemap"); closeModal();
+    mapyFailed = false; prefs.basemap = v; savePrefs(); applyPref("basemap"); closeModal();
     if (state.tab === "settings") renderPanel();
   };
 }
