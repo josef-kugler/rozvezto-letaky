@@ -4759,7 +4759,8 @@ function orgShow(screen, arg) {
     const camps = d.campaigns.filter((k) => admin || d.links.some((l) => l.campaign_id === k.id && myTeams.some((t) => t.id === l.team_id)));
     if (camps.length) h += `<h3>Jak jsme daleko</h3><div class="sg">${camps.map((k) => `<div class="sr"><span class="sr-t"><b>${esc2(cityName(k.city_id))}</b><small>${statLine(k)}</small></span></div>`).join("")}</div>`;
   } else if (screen === "cities") {
-    h = `<h2>M\u011Bsta</h2><div class="sg">${d.cities.map((c) => oRow("globe", c.active ? "#F93A25" : "#8E8E93", "city", c.id, esc2(c.name), c.active ? `${num(d.teams.filter((t) => t.city_id === c.id).length)} ${d.teams.filter((t) => t.city_id === c.id).length === 1 ? "t\xFDm" : "t\xFDmy"} \xB7 ${d.campaigns.filter((k) => k.city_id === c.id).map(statLine)[0] || "Zat\xEDm bez evidence"}` : "Vypnuto")).join("")}
+    const twinOf = (c) => d.cities.find((x) => x.id !== c.id && haversine(x.lat, x.lon, c.lat, c.lon) < 2e3 && (x.created_at || "") < (c.created_at || "z"));
+    h = `<h2>M\u011Bsta</h2><div class="sg">${d.cities.map((c) => oRow("globe", twinOf(c) ? "#FF3B30" : c.active ? "#F93A25" : "#8E8E93", "city", c.id, esc2(c.name), twinOf(c) ? `\u26A0\uFE0F St\u0159ed je v m\u011Bst\u011B ${esc2(twinOf(c).name)} \u2013 klepni a oprav` : c.active ? `${num(d.teams.filter((t) => t.city_id === c.id).length)} ${d.teams.filter((t) => t.city_id === c.id).length === 1 ? "t\xFDm" : "t\xFDmy"} \xB7 ${d.campaigns.filter((k) => k.city_id === c.id).map(statLine)[0] || "Zat\xEDm bez evidence"}` : "Vypnuto")).join("")}
       ${oRow("plus", "#34C759", "city", "", "P\u0159idat m\u011Bsto", "")}</div>`;
   } else if (screen === "city") {
     const c = d.cities.find((x) => x.id === arg) || { name: "", slug: "", lat: +map.getCenter().lat.toFixed(5), lon: +map.getCenter().lng.toFixed(5), zoom: 16, radius_km: 12, active: true };
@@ -4767,7 +4768,7 @@ function orgShow(screen, arg) {
       <label class="field"><span>N\xE1zev</span><input id="o-name" maxlength="60" value="${esc2(c.name)}" placeholder="nap\u0159. Ho\u0159ovice"></label>
       <input id="o-slug" type="hidden" value="${esc2(c.slug)}">
       <div class="o-2"><label class="field"><span>St\u0159ed \u2013 \u0161\xED\u0159ka</span><input id="o-lat" inputmode="decimal" value="${c.lat}"></label><label class="field"><span>St\u0159ed \u2013 d\xE9lka</span><input id="o-lon" inputmode="decimal" value="${c.lon}"></label></div>
-      <button type="button" class="mini-link" data-o="here">Pou\u017E\xEDt st\u0159ed mapy</button>
+      <div class="o-acts" style="padding-left:0"><button type="button" class="tbtn soft" data-o="find-city">Naj\xEDt m\u011Bsto podle n\xE1zvu</button><button type="button" class="tbtn soft" data-o="here">Pou\u017E\xEDt st\u0159ed mapy</button></div>
       <div class="o-2"><label class="field"><span>P\u0159ibl\xED\u017Een\xED</span><input id="o-zoom" inputmode="numeric" value="${c.zoom}"></label><label class="field"><span>Okruh (km)</span><input id="o-radius" inputmode="decimal" value="${c.radius_km}"></label></div>
       <div class="sg">${oTgl("o-active", c.active, "M\u011Bsto je aktivn\xED")}</div>
       <p class="hint">${c.id ? "Vypnut\xE9 m\u011Bsto nikdo krom\u011B centr\xE1ln\xEDch spr\xE1vc\u016F neuvid\xED; data a historie z\u016Fstanou." : "S m\u011Bstem se rovnou zalo\u017E\xED jeho t\xFDm \u2013 pak do n\u011Bj jen p\u0159id\xE1\u0161 lidi (T\xFDmy)."}</p>
@@ -4880,11 +4881,27 @@ async function orgClick(e, screen, arg) {
     b.setAttribute("aria-checked", String(b.classList.contains("on")));
     return;
   }
+  if (o === "find-city") {
+    const name = oVal("o-name");
+    if (!name) return err("Nejd\u0159\xEDv napi\u0161 n\xE1zev m\u011Bsta.");
+    b.disabled = true; err("");
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=cz&accept-language=cs&q=${encodeURIComponent(name)}`).then((x) => x.json());
+      const f = r.find((x) => x.category === "place" || x.category === "boundary") || r[0];
+      if (!f) return err(`M\u011Bsto \u201E${name}\u201C se nepoda\u0159ilo naj\xEDt \u2013 posu\u0148 mapu nad n\u011Bj a klepni na \u201EPou\u017E\xEDt st\u0159ed mapy\u201C.`);
+      const la = +f.lat, lo = +f.lon;
+      $("#o-lat").value = la.toFixed(5); $("#o-lon").value = lo.toFixed(5); $("#o-zoom").value = "15";
+      map.flyTo([la, lo], 15, { animate: false });
+      toast(`Nalezeno: ${String(f.display_name || name).split(",").slice(0, 2).join(",")}. Zkontroluj a dej Ulo\u017Eit.`);
+    } catch (x) { err("Hled\xE1n\xED nefunguje (jsi online?). Posu\u0148 mapu nad m\u011Bsto a klepni na \u201EPou\u017E\xEDt st\u0159ed mapy\u201C."); }
+    finally { b.disabled = false; }
+    return;
+  }
   if (o === "here") {
     const c = map.getCenter();
     $("#o-lat").value = c.lat.toFixed(5);
     $("#o-lon").value = c.lng.toFixed(5);
-    $("#o-zoom").value = String(Math.round(map.getZoom()));
+    $("#o-zoom").value = String(Math.min(16, Math.round(map.getZoom())));
     return;
   }
   if (o === "new-team") {
@@ -4911,7 +4928,7 @@ async function orgClick(e, screen, arg) {
     if (!(v.zoom >= 10 && v.zoom <= 19)) return err("P\u0159ibl\xED\u017Een\xED 10\u201319.");
     if (!(v.radius_km > 0 && v.radius_km <= 100)) return err("Okruh 0\u2013100 km.");
     const twin = d.cities.find((c) => c.id !== a && c.active && haversine(c.lat, c.lon, v.lat, v.lon) < 2e3);
-    if (twin) return err(`St\u0159ed je skoro stejn\xFD jako u m\u011Bsta ${twin.name}. Posu\u0148 mapu nad ${v.name || "nov\xE9 m\u011Bsto"} a klepni na \u201EPou\u017E\xEDt st\u0159ed mapy\u201C.`);
+    if (twin) return err(`St\u0159ed je skoro stejn\xFD jako u m\u011Bsta ${twin.name}. Klepni na \u201ENaj\xEDt m\u011Bsto podle n\xE1zvu\u201C (nebo posu\u0148 mapu nad ${v.name || "nov\xE9 m\u011Bsto"} a klepni na \u201EPou\u017E\xEDt st\u0159ed mapy\u201C).`);
     job = () => api.saveCity(v);
     next = "cities";
   } else if (o === "save-team") {
@@ -5077,8 +5094,8 @@ function flyToCity(again) {
   if (again && !bounds) return;
   try { if (GEO.follow) { GEO.follow = false; locUi(); } } catch (e) {}
   const anim = prefs.anim && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (bounds) map.flyToBounds(bounds, { maxZoom: 17, padding: [40, 40], animate: anim, duration: 1.2 });
-  else map.flyTo(CFG.center, CFG.homeZoom, { animate: anim, duration: 1.2 });
+  if (bounds) map.flyToBounds(bounds, { maxZoom: 16, padding: [40, 40], animate: anim, duration: 1.2 });
+  else map.flyTo(CFG.center, Math.min(CFG.homeZoom, 15), { animate: anim, duration: 1.2 }); // přehled celého města, ne detail jedné ulice
   // evidence nového města se ze serveru stáhne až chvilku po přepnutí → pak případně přeletět k ní
   if (!again && !pts.length && store.remote) {
     const g = store.gen, t0 = Date.now();
